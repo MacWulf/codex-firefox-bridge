@@ -1,0 +1,40 @@
+{
+  "name": "codex-firefox-bridge",
+  "version": "0.1.2",
+  "description": "Firefox extension and local native bridge for Codex browser control workflows.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/MacWulf/codex-firefox-bridge#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MacWulf/codex-firefox-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MacWulf/codex-firefox-bridge/issues"
+  },
+  "keywords": [
+    "codex",
+    "firefox",
+    "webextension",
+    "native-messaging",
+    "browser-automation"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:extension": "npm.cmd run build && node dist/extension/build-extension.js",
+    "install:firefox-native-host": "node dist/installer/cli.js",
+    "lint:firefox": "web-ext lint --source-dir extension-dist",
+    "run:firefox": "npm.cmd run build:extension && node scripts/run-firefox-extension.mjs",
+    "package:extension": "npm.cmd run build:extension && node scripts/package-firefox-extension.mjs",
+    "package:local-bridge": "npm.cmd run build && node scripts/package-firefox-local-bridge.mjs",
+    "package:source": "node scripts/package-firefox-public-release.mjs",
+    "package:firefox": "npm.cmd run build:extension && node scripts/package-firefox.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "jszip": "^3.10.1",
+    "typescript": "^5.9.3",
+    "web-ext": "^10.1.0"
+  }
+}

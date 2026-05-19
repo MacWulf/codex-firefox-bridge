@@ -1,0 +1,14 @@
+node_modules/
+dist/
+extension-dist/
+output/
+web-ext-artifacts/
+*.log
+.tmp/
+.env
+.env.*
+npm-debug.log*
+yarn-error.log*
+
+.DS_Store
+Thumbs.db
