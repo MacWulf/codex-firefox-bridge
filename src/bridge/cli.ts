@@ -1,6 +1,7 @@
 import readline from "node:readline";
 
 import { AppServerClient, BridgeRouter, type NativeBridgeEvent, type NativeBridgeMessage } from "../app-server-bridge/index.js";
+import { BrowserUseBackendServer } from "../browser-backend/browser-use-backend-server.js";
 import { BridgeDiagnosticLogStore, redact } from "../bridge-diagnostics/index.js";
 
 const client = new AppServerClient({
@@ -9,8 +10,20 @@ const client = new AppServerClient({
 });
 const diagnostics = new BridgeDiagnosticLogStore();
 const router = new BridgeRouter({ client, emit, diagnostics });
+const browserBackend = process.platform === "darwin" ? new BrowserUseBackendServer({ emit }) : null;
 const lineReader = readline.createInterface({ input: process.stdin });
 let shuttingDown = false;
+let browserBackendStarted = false;
+
+if (browserBackend) {
+  try {
+    await browserBackend.start();
+    browserBackendStarted = true;
+    await diagnostics.record("browserBackend.started", { socketPath: browserBackend.socketPath });
+  } catch (error) {
+    await diagnostics.record("browserBackend.error", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
 
 client.onNotification((message) => {
   emit({ type: "notification", method: message.method, params: redact(message.params) });
@@ -50,6 +63,9 @@ async function handleLine(line: string): Promise<void> {
   }
 
   try {
+    if (browserBackendStarted && browserBackend?.handleExtensionMessage(message)) {
+      return;
+    }
     await diagnostics.record("bridge.message", { type: message.type });
     await router.handle(message);
   } catch (error) {
@@ -94,6 +110,7 @@ async function shutdown(): Promise<void> {
 
   shuttingDown = true;
   lineReader.close();
+  await browserBackend?.stop().catch(() => undefined);
   await client.shutdown().catch(() => undefined);
   process.exit(0);
 }

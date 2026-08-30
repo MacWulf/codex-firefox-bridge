@@ -23,7 +23,7 @@ The extension runs inside Firefox and exposes browser-side capabilities such as:
 - downloads, bookmarks, history, and top sites context
 - global Hands-off browser control mode
 
-When a feature requires privileged local coordination, the extension talks to a native host over Firefox `nativeMessaging`. That local host then communicates with the Codex app/server running on the same machine.
+When a feature requires privileged local coordination, the extension talks to a native host over Firefox `nativeMessaging`. On macOS, that host exposes Waterfox through Codex's private local browser socket. Auth and file handoff continue through the Codex app server on the same machine.
 
 At a high level:
 
@@ -91,8 +91,8 @@ Artifacts are written to `output/firefox-release/`.
 - `src/browser-actions`, `src/browser-control`, `src/context-surfaces`: command routing and context collection
 - `src/permission-gate`: permission and confirmation policy
 - `src/session-grouping`: grouped browser-session behavior
-- `src/native-host`, `src/bridge`, `src/app-server-bridge`: local bridge runtime
-- `src/installer`: Firefox native-host installation for Windows
+- `src/native-host`, `src/bridge`, `src/browser-backend`, `src/app-server-bridge`: local bridge runtime
+- `src/installer`: Firefox native-host installation for macOS and Windows
 - `scripts`: packaging and local run helpers
 
 ## Security model

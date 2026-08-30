@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createConnection, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import type { NativeBridgeEvent } from "../app-server-bridge/index.js";
+import { encodeNativeMessage, NativeMessageStreamDecoder } from "../native-host/framing.js";
+import { BrowserUseBackendServer } from "./browser-use-backend-server.js";
+
+test("serves Waterfox to the current browser runtime over a private socket", async () => {
+  const pipeDir = await mkdtemp(join(tmpdir(), "waterfox-backend-"));
+  const emittedCommands: Record<string, unknown>[] = [];
+  let backend: BrowserUseBackendServer;
+  backend = new BrowserUseBackendServer({
+    pipeDir,
+    socketName: "waterfox-test.sock",
+    emit(event) {
+      const { id, command } = readCommand(event);
+      emittedCommands.push(command);
+      queueMicrotask(() => backend.handleExtensionMessage({
+        type: "BROWSER_ACTION_COMMAND",
+        id,
+        result: fakeWaterfoxResult(command),
+      }));
+    },
+  });
+
+  let socket: Socket | null = null;
+  try {
+    await backend.start();
+    assert.equal((await stat(backend.socketPath)).mode & 0o777, 0o600);
+    socket = await connect(backend.socketPath);
+
+    const info = await request(socket, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getInfo",
+      params: { session_id: "session-1", turn_id: "turn-1" },
+    });
+    assert.deepEqual(info, {
+      jsonrpc: "2.0",
+      id: 1,
+      result: { name: "Firefox", type: "extension", metadata: { extensionId: "test" } },
+    });
+
+    emittedCommands.length = 0;
+    const tabs = await request(socket, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "getTabs",
+      params: { session_id: "session-1", turn_id: "turn-1" },
+    });
+    assert.deepEqual(emittedCommands.map((command) => command.command), ["startSession", "getTabs"]);
+    assert.deepEqual(tabs, {
+      jsonrpc: "2.0",
+      id: 2,
+      result: [{ id: 9, active: true, url: "https://example.com" }],
+    });
+
+    const notification = nextMessage(socket);
+    assert.equal(backend.handleExtensionMessage({ jsonrpc: "2.0", method: "onBrowserEvent", params: { tabId: 9 } }), true);
+    assert.deepEqual(await notification, { jsonrpc: "2.0", method: "onBrowserEvent", params: { tabId: 9 } });
+
+    assert.match(String((await request(socket, { id: 3, method: "unknown", params: {} }) as any).error.message), /No handler/);
+  } finally {
+    socket?.destroy();
+    await backend.stop();
+    await assert.rejects(stat(backend.socketPath), { code: "ENOENT" });
+    await rm(pipeDir, { recursive: true, force: true });
+  }
+});
+
+function readCommand(event: NativeBridgeEvent): { id: number | string; command: Record<string, unknown> } {
+  if (event.type !== "BROWSER_ACTION_COMMAND" || !event.command || typeof event.command !== "object") {
+    throw new Error("Expected browser action command.");
+  }
+  return { id: event.id, command: event.command as Record<string, unknown> };
+}
+
+function fakeWaterfoxResult(command: Record<string, unknown>): Record<string, unknown> {
+  switch (command.command) {
+    case "getInfo":
+      return { ok: true, value: { name: "Firefox", type: "extension", metadata: { extensionId: "test" } } };
+    case "getTabs":
+      return { ok: true, value: [{ id: 9, active: true, url: "https://example.com" }] };
+    default:
+      return { ok: true };
+  }
+}
+
+async function connect(path: string): Promise<Socket> {
+  return await new Promise((resolveConnect, rejectConnect) => {
+    const socket = createConnection(path);
+    socket.once("connect", () => resolveConnect(socket));
+    socket.once("error", rejectConnect);
+  });
+}
+
+async function request(socket: Socket, message: unknown): Promise<any> {
+  const response = nextMessage(socket);
+  socket.write(encodeNativeMessage(message));
+  return await response;
+}
+
+async function nextMessage(socket: Socket): Promise<any> {
+  const decoder = new NativeMessageStreamDecoder();
+  return await new Promise((resolveMessage, rejectMessage) => {
+    const onData = (chunk: Buffer) => {
+      try {
+        const [message] = decoder.push(chunk);
+        if (message !== undefined) {
+          cleanup();
+          resolveMessage(message);
+        }
+      } catch (error) {
+        cleanup();
+        rejectMessage(error);
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectMessage(error);
+    };
+    const cleanup = () => {
+      socket.off("data", onData);
+      socket.off("error", onError);
+    };
+    socket.on("data", onData);
+    socket.on("error", onError);
+  });
+}
