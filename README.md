@@ -59,6 +59,8 @@ node dist/installer/cli.js --gecko-id=codex-firefox@example.local
 
 On macOS, this writes the executable bridge under the current user's Application Support directory and the manifest under Mozilla's standard per-user native-messaging directory. Firefox-derived browsers such as Waterfox use that directory. Quit and reopen the browser after the first install.
 
+The current signed Waterfox add-on supports Codex discovery, session naming, tab inventory, tab creation/finalization, and permission-gated user tab/history context. The bridge deliberately does not advertise raw-debug-dependent page navigation, screenshots, or Playwright control; those require a future signed add-on release with a Waterfox remote-debug adapter.
+
 On Windows, the installer writes the native-messaging registration under the current user by default.
 
 ## Development build

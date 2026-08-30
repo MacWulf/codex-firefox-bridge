@@ -48,11 +48,12 @@ test("serves Waterfox to the current browser runtime over a private socket", asy
       method: "getInfo",
       params: { session_id: "session-1", turn_id: "turn-1" },
     });
-    assert.deepEqual(info, {
-      jsonrpc: "2.0",
-      id: 1,
-      result: { name: "Firefox", type: "extension", metadata: { extensionId: "test" } },
-    });
+    assert.equal(info.jsonrpc, "2.0");
+    assert.equal(info.id, 1);
+    assert.equal(info.result.name, "Firefox");
+    assert.equal(info.result.type, "extension");
+    assert.deepEqual(info.result.metadata, { extensionId: "test" });
+    assert.equal(info.result.apiSupportOverrides["Tab.screenshot"], false);
 
     emittedCommands.length = 0;
     const tabs = await request(socket, {

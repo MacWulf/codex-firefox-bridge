@@ -34,6 +34,23 @@ const SUPPORTED_METHODS = new Set([
   "executeUnhandledCommand",
 ]);
 
+const WATERFOX_API_SUPPORT_OVERRIDES = Object.freeze({
+  "Tab.back": false,
+  "Tab.clipboard": false,
+  "Tab.close": false,
+  "Tab.content": false,
+  "Tab.cua": false,
+  "Tab.dev": false,
+  "Tab.dom_cua": false,
+  "Tab.forward": false,
+  "Tab.getJsDialog": false,
+  "Tab.goto": false,
+  "Tab.playwright": false,
+  "Tab.reload": false,
+  "Tab.screenshot": false,
+  "Tabs.content": false,
+});
+
 export function parseBrowserUseRequest(input: unknown): BrowserUseRequest {
   if (!isRecord(input)) {
     throw new Error("Browser request must be an object.");
@@ -77,7 +94,17 @@ export function normalizeBrowserActionResult(method: string, input: unknown): un
   if (method === "executeCdpWithCachedExpression") {
     return { kind: "executed", result: input.value };
   }
-  if (["ping", "getInfo", "getTabs", "getUserTabs", "getUserHistory", "executeCdp"].includes(method)) {
+  if (method === "getInfo") {
+    if (!isRecord(input.value)) {
+      throw new Error("Waterfox returned invalid browser information.");
+    }
+    const advertisedOverrides = isRecord(input.value.apiSupportOverrides) ? input.value.apiSupportOverrides : {};
+    return {
+      ...input.value,
+      apiSupportOverrides: { ...advertisedOverrides, ...WATERFOX_API_SUPPORT_OVERRIDES },
+    };
+  }
+  if (["ping", "getTabs", "getUserTabs", "getUserHistory", "executeCdp"].includes(method)) {
     return input.value;
   }
   if (method === "claimUserTab" || method === "createTab") {

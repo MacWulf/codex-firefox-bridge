@@ -34,6 +34,17 @@ test("returns native values and preserves cached execution shape", () => {
   );
 });
 
+test("does not advertise page APIs the signed Waterfox add-on cannot execute", () => {
+  const info = normalizeBrowserActionResult("getInfo", {
+    ok: true,
+    value: { name: "Firefox", type: "extension", metadata: {} },
+  }) as { apiSupportOverrides: Record<string, boolean> };
+
+  assert.equal(info.apiSupportOverrides["Tab.screenshot"], false);
+  assert.equal(info.apiSupportOverrides["Tab.playwright"], false);
+  assert.equal(info.apiSupportOverrides["Tab.goto"], false);
+});
+
 test("turns Waterfox failures into actionable request errors", () => {
   assert.throws(
     () => normalizeBrowserActionResult("executeCdp", {
