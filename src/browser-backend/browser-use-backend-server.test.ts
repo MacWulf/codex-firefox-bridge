@@ -3,6 +3,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 
 import type { NativeBridgeEvent } from "../app-server-bridge/index.js";
@@ -71,7 +72,10 @@ test("serves Waterfox to the current browser runtime over a private socket", asy
       params: { session_id: "session-1", turn_id: "turn-2" },
     });
     assert.deepEqual(turnEnded, { jsonrpc: "2.0", id: 5, result: {} });
-    assert.equal(emittedCommands.some((command) => command.command === "finishSession"), true);
+    assert.equal(emittedCommands.some((command) => command.command === "finishSession"), false);
+    const heartbeatCount = emittedCommands.filter((command) => command.command === "heartbeat").length;
+    await delay(45);
+    assert.equal(emittedCommands.filter((command) => command.command === "heartbeat").length, heartbeatCount);
     assert.deepEqual(tabs, {
       jsonrpc: "2.0",
       id: 2,

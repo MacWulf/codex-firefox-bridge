@@ -154,7 +154,7 @@ export class BrowserUseBackendServer {
     try {
       request = parseBrowserUseRequest(input);
       if (request.method === "turnEnded") {
-        await this.#finishSession(request.params);
+        this.#releaseSessionLease(request.params);
         this.#write(socket, { jsonrpc: "2.0", id: request.id, result: {} });
         return;
       }
@@ -183,7 +183,7 @@ export class BrowserUseBackendServer {
     this.#keepSessionAlive(sessionId);
   }
 
-  async #finishSession(params: Record<string, unknown>): Promise<void> {
+  #releaseSessionLease(params: Record<string, unknown>): void {
     const sessionId = params.session_id;
     if (typeof sessionId !== "string" || !sessionId) {
       return;
@@ -193,7 +193,6 @@ export class BrowserUseBackendServer {
       clearInterval(lease.timer);
       this.#sessionLeases.delete(sessionId);
     }
-    await this.#requestAction("finishSession", { command: "finishSession", sessionId }).catch(() => undefined);
   }
 
   #keepSessionAlive(sessionId: string): void {
