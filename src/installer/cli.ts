@@ -14,7 +14,9 @@ const args = new Map(
 
 const geckoId = args.get("gecko-id");
 if (!geckoId) {
-  console.error("Usage: node dist/installer/cli.js --gecko-id=codex-firefox@example.local [--dry-run=true]");
+  console.error(
+    "Usage: node dist/installer/cli.js --gecko-id=codex-firefox@example.local [--dry-run=true] [--manifest-dir=/path]",
+  );
   process.exit(1);
 }
 
@@ -25,6 +27,8 @@ const result = await installFirefoxNativeHost({
   bridgeEntryPath: resolve(args.get("bridge-entry") ?? "dist/bridge/cli.js"),
   bridgeRuntimeSourceDir: args.get("bridge-runtime-source-dir"),
   appSupportDir: args.get("app-support-dir"),
+  manifestDir: args.get("manifest-dir"),
+  nodeExecutablePath: args.get("node-executable"),
 });
 
 console.log(JSON.stringify(result, null, 2));

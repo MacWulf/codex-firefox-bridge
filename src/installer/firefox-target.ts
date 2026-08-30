@@ -9,15 +9,20 @@ export const FIREFOX_NATIVE_HOST_NAMES = {
 export type FirefoxHostChannel = keyof typeof FIREFOX_NATIVE_HOST_NAMES;
 export type WindowsRegistryScope = "current-user" | "machine";
 
-export type FirefoxInstallTarget = {
+type FirefoxInstallTarget = {
   browser: "firefox";
   channel: FirefoxHostChannel;
   hostName: string;
   manifestPath: string;
   manifestDir: string;
+};
+
+export type FirefoxWindowsInstallTarget = FirefoxInstallTarget & {
   registryScope: WindowsRegistryScope;
   registryKey: string;
 };
+
+export type FirefoxMacInstallTarget = FirefoxInstallTarget;
 
 export function resolveFirefoxHostName(channel: FirefoxHostChannel = "prod", override?: string): string {
   const hostName = override?.trim() || FIREFOX_NATIVE_HOST_NAMES[channel];
@@ -37,7 +42,7 @@ export function resolveFirefoxWindowsTarget(options: {
   channel?: FirefoxHostChannel;
   hostName?: string;
   registryScope?: WindowsRegistryScope;
-}): FirefoxInstallTarget {
+}): FirefoxWindowsInstallTarget {
   const channel = options.channel ?? "prod";
   const hostName = resolveFirefoxHostName(channel, options.hostName);
   const registryScope = options.registryScope ?? "current-user";
@@ -52,5 +57,33 @@ export function resolveFirefoxWindowsTarget(options: {
     manifestPath: resolve(manifestDir, `${hostName}.json`),
     registryScope,
     registryKey: `${root}\\SOFTWARE\\Mozilla\\NativeMessagingHosts\\${hostName}`,
+  };
+}
+
+export function resolveFirefoxMacTarget(options: {
+  homeDirectory: string;
+  channel?: FirefoxHostChannel;
+  hostName?: string;
+  manifestDir?: string;
+}): FirefoxMacInstallTarget {
+  const channel = options.channel ?? "prod";
+  const hostName = resolveFirefoxHostName(channel, options.hostName);
+  const manifestDir = resolve(
+    options.manifestDir ??
+      resolve(
+        options.homeDirectory,
+        "Library",
+        "Application Support",
+        "Mozilla",
+        "NativeMessagingHosts",
+      ),
+  );
+
+  return {
+    browser: "firefox",
+    channel,
+    hostName,
+    manifestDir,
+    manifestPath: resolve(manifestDir, `${hostName}.json`),
   };
 }

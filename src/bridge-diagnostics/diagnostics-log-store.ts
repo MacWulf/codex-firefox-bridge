@@ -77,6 +77,10 @@ export class BridgeDiagnosticLogStore implements BridgeDiagnostics {
 }
 
 export function resolveDefaultDiagnosticLogDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.CODEX_FIREFOX_DIAGNOSTICS_DIR?.trim()) {
+    return resolve(env.CODEX_FIREFOX_DIAGNOSTICS_DIR);
+  }
+
   const appData = env.LOCALAPPDATA || env.APPDATA;
   if (process.platform === "win32" && appData) {
     return join(appData, "CodexFirefox", "diagnostics");

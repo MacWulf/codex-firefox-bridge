@@ -22,6 +22,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/**/*.test.js",
     "build:extension": "npm.cmd run build && node dist/extension/build-extension.js",
     "install:firefox-native-host": "node dist/installer/cli.js",
     "lint:firefox": "web-ext lint --source-dir extension-dist",

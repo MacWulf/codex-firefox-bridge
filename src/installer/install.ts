@@ -1,11 +1,15 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, relative, resolve } from "node:path";
+import { chmod, cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { homedir, platform } from "node:os";
 
 import { createFirefoxExtensionManifestFragment } from "../extension/gecko-id.js";
 import { createFirefoxNativeManifest, serializeFirefoxNativeManifest } from "./native-manifest.js";
-import { resolveFirefoxWindowsTarget, type FirefoxHostChannel } from "./firefox-target.js";
+import {
+  resolveFirefoxMacTarget,
+  resolveFirefoxWindowsTarget,
+  type FirefoxHostChannel,
+} from "./firefox-target.js";
 import { createFirefoxRegistryWritePlans, writeFirefoxRegistryEntries } from "./windows-registry.js";
 
 export type InstallFirefoxNativeHostOptions = {
@@ -17,12 +21,15 @@ export type InstallFirefoxNativeHostOptions = {
   dryRun?: boolean;
   channel?: FirefoxHostChannel;
   hostName?: string;
+  manifestDir?: string;
+  nodeExecutablePath?: string;
   registryScope?: "current-user" | "machine";
   platformName?: NodeJS.Platform;
 };
 
 export type InstallFirefoxNativeHostResult = {
   dryRun: boolean;
+  platform: "darwin" | "win32";
   hostName: string;
   geckoId: string;
   manifestPath: string;
@@ -40,8 +47,8 @@ export async function installFirefoxNativeHost(
   options: InstallFirefoxNativeHostOptions,
 ): Promise<InstallFirefoxNativeHostResult> {
   const platformName = options.platformName ?? platform();
-  if (platformName !== "win32") {
-    throw new Error(`This installer currently supports Windows Firefox install only, got ${platformName}`);
+  if (platformName !== "win32" && platformName !== "darwin") {
+    throw new Error(`This installer supports macOS and Windows Firefox installs, got ${platformName}`);
   }
 
   await assertBuiltAsset(options.hostSourceDir, "native host dist");
@@ -49,22 +56,38 @@ export async function installFirefoxNativeHost(
   const bridgeRuntimeSourceDir = resolveBridgeRuntimeSourceDir(options.bridgeEntryPath, options.bridgeRuntimeSourceDir);
   await assertBuiltAsset(bridgeRuntimeSourceDir, "bridge runtime source");
 
-  const appSupportDir = resolve(options.appSupportDir ?? resolve(homedir(), "AppData", "Roaming", "CodexFirefox"));
-  const target = resolveFirefoxWindowsTarget({
-    appSupportDir,
-    channel: options.channel,
-    hostName: options.hostName,
-    registryScope: options.registryScope,
-  });
+  const homeDirectory = homedir();
+  const defaultAppSupportDir = platformName === "win32"
+    ? resolve(homeDirectory, "AppData", "Roaming", "CodexFirefox")
+    : resolve(homeDirectory, "Library", "Application Support", "CodexFirefox");
+  const appSupportDir = resolve(options.appSupportDir ?? defaultAppSupportDir);
+  const windowsTarget = platformName === "win32"
+    ? resolveFirefoxWindowsTarget({
+        appSupportDir,
+        channel: options.channel,
+        hostName: options.hostName,
+        registryScope: options.registryScope,
+      })
+    : undefined;
+  const target = windowsTarget ?? resolveFirefoxMacTarget({
+        homeDirectory,
+        channel: options.channel,
+        hostName: options.hostName,
+        manifestDir: options.manifestDir,
+      });
   const hostInstallDir = resolve(appSupportDir, "native-host", target.hostName);
   const hostPath = resolve(hostInstallDir, "bin.js");
+  const diagnosticsDir = resolve(appSupportDir, "diagnostics");
   const bridgeRuntimeInstallDir = resolve(appSupportDir, "bridge", target.hostName);
   const installedBridgeEntryPath = resolveInstalledBridgeEntry({
     bridgeRuntimeSourceDir,
     bridgeRuntimeInstallDir,
     bridgeEntryPath: options.bridgeEntryPath,
   });
-  const launcherPath = resolve(hostInstallDir, "run-codex-firefox.cmd");
+  const launcherPath = resolve(
+    hostInstallDir,
+    platformName === "win32" ? "run-codex-firefox.cmd" : "run-codex-firefox.sh",
+  );
   const nativeManifest = createFirefoxNativeManifest({
     hostName: target.hostName,
     launcherPath,
@@ -72,7 +95,10 @@ export async function installFirefoxNativeHost(
   });
   const nativeManifestText = serializeFirefoxNativeManifest(nativeManifest);
   const extensionFragmentText = `${JSON.stringify(createFirefoxExtensionManifestFragment(options.geckoId), null, 2)}\n`;
-  const registryPlans = createFirefoxRegistryWritePlans(target.registryKey, target.manifestPath);
+  const registryKey = windowsTarget?.registryKey;
+  const registryPlans = registryKey
+    ? createFirefoxRegistryWritePlans(registryKey, target.manifestPath)
+    : [];
   const plannedWrites = [
     hostInstallDir,
     hostPath,
@@ -93,21 +119,39 @@ export async function installFirefoxNativeHost(
     await cp(options.hostSourceDir, hostInstallDir, { recursive: true });
     await cp(bridgeRuntimeSourceDir, bridgeRuntimeInstallDir, { recursive: true });
     await writeFile(resolve(hostInstallDir, "package.json"), `${JSON.stringify({ type: "module" }, null, 2)}\n`);
-    await writeFile(launcherPath, createWindowsLauncher({ hostPath, bridgeEntryPath: installedBridgeEntryPath }));
+    const launcher = platformName === "win32"
+      ? createWindowsLauncher({
+          hostPath,
+          bridgeEntryPath: installedBridgeEntryPath,
+          diagnosticsDir,
+        })
+      : createMacLauncher({
+          hostPath,
+          bridgeEntryPath: installedBridgeEntryPath,
+          diagnosticsDir,
+          nodeExecutablePath: options.nodeExecutablePath ?? process.execPath,
+        });
+    await writeFile(launcherPath, launcher);
+    if (platformName === "darwin") {
+      await chmod(launcherPath, 0o755);
+    }
     await mkdir(target.manifestDir, { recursive: true });
     await writeFile(target.manifestPath, nativeManifestText);
-    writeFirefoxRegistryEntries(target.registryKey, target.manifestPath);
+    if (registryKey) {
+      writeFirefoxRegistryEntries(registryKey, target.manifestPath);
+    }
   }
 
   return {
     dryRun: options.dryRun === true,
+    platform: platformName,
     hostName: target.hostName,
     geckoId: options.geckoId,
     manifestPath: target.manifestPath,
     launcherPath,
     bridgeRuntimeInstallDir,
     installedBridgeEntryPath,
-    registryKey: target.registryKey,
+    registryKey,
     registryViews: registryPlans.map((plan) => plan.view),
     nativeManifest: nativeManifestText,
     extensionManifestFragment: extensionFragmentText,
@@ -140,21 +184,46 @@ function resolveInstalledBridgeEntry(options: {
   return resolve(options.bridgeRuntimeInstallDir, relativeBridgeEntry);
 }
 
-export function createWindowsLauncher(options: { hostPath: string; bridgeEntryPath: string }): string {
+export function createWindowsLauncher(options: {
+  hostPath: string;
+  bridgeEntryPath: string;
+  diagnosticsDir: string;
+}): string {
   return [
     "@echo off",
     `set "BRIDGE_ENTRY=${resolve(options.bridgeEntryPath)}"`,
+    `set "CODEX_FIREFOX_DIAGNOSTICS_DIR=${resolve(options.diagnosticsDir)}"`,
     `node "%~dp0\\${basename(options.hostPath)}"`,
     "",
   ].join("\r\n");
 }
 
+export function createMacLauncher(options: {
+  hostPath: string;
+  bridgeEntryPath: string;
+  diagnosticsDir: string;
+  nodeExecutablePath: string;
+}): string {
+  return [
+    "#!/bin/sh",
+    `export BRIDGE_ENTRY=${shellQuote(resolve(options.bridgeEntryPath))}`,
+    `export CODEX_FIREFOX_DIAGNOSTICS_DIR=${shellQuote(resolve(options.diagnosticsDir))}`,
+    `exec ${shellQuote(resolve(options.nodeExecutablePath))} ${shellQuote(resolve(options.hostPath))}`,
+    "",
+  ].join("\n");
+}
+
 export function assertSafeInstallDir(appSupportDir: string, hostInstallDir: string): void {
   const resolvedRoot = resolve(appSupportDir);
   const resolvedTarget = resolve(hostInstallDir);
-  if (resolvedRoot === resolvedTarget || !resolvedTarget.startsWith(`${resolvedRoot}\\`)) {
+  const childPath = relative(resolvedRoot, resolvedTarget);
+  if (!childPath || childPath.startsWith("..") || isAbsolute(childPath)) {
     throw new Error(`Unsafe native host install directory: ${resolvedTarget}`);
   }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 async function assertBuiltAsset(path: string, label: string): Promise<void> {

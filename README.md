@@ -8,7 +8,7 @@ Codex Firefox Bridge is a Firefox extension plus a local native-messaging bridge
 
 - A Firefox WebExtension with popup controls, active-tab snapshotting, permission gating, and global Hands-off mode.
 - A local native bridge that connects the extension to Codex on the same machine.
-- A Windows installer flow for registering the native host with Firefox.
+- macOS and Windows installer flows for registering the native host with Firefox-compatible browsers.
 - Packaging scripts for AMO upload, local bridge distribution, and source export.
 
 This public repository intentionally includes the product source and packaging flow only. Internal QA evidence, backlog notes, temporary artifacts, and private development leftovers are not part of the repo.
@@ -41,23 +41,25 @@ At a high level:
 2. Clone this repository.
 3. Install dependencies:
 
-```powershell
+```shell
 npm install
 ```
 
 4. Build the local bridge and installer:
 
-```powershell
-npm.cmd run build
+```shell
+npm run build
 ```
 
 5. Register the Firefox native host:
 
-```powershell
+```shell
 node dist/installer/cli.js --gecko-id=codex-firefox@example.local
 ```
 
-The current installer path is aimed at Windows and writes the native-messaging registration under the current user by default.
+On macOS, this writes the executable bridge under the current user's Application Support directory and the manifest under Mozilla's standard per-user native-messaging directory. Firefox-derived browsers such as Waterfox use that directory. Quit and reopen the browser after the first install.
+
+On Windows, the installer writes the native-messaging registration under the current user by default.
 
 ## Development build
 
