@@ -59,6 +59,15 @@ test("serves Waterfox to the current browser runtime over a private socket", asy
       result: [{ id: 9, active: true, url: "https://example.com" }],
     });
 
+    emittedCommands.length = 0;
+    await request(socket, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "getTabs",
+      params: { session_id: "session-1", turn_id: "turn-2" },
+    });
+    assert.deepEqual(emittedCommands.map((command) => command.command), ["startSession", "getTabs"]);
+
     const notification = nextMessage(socket);
     assert.equal(backend.handleExtensionMessage({ jsonrpc: "2.0", method: "onBrowserEvent", params: { tabId: 9 } }), true);
     assert.deepEqual(await notification, { jsonrpc: "2.0", method: "onBrowserEvent", params: { tabId: 9 } });

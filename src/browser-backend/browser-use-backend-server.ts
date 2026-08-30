@@ -36,7 +36,6 @@ export class BrowserUseBackendServer {
   readonly #socketName: string;
   readonly #clients = new Set<Socket>();
   readonly #pending = new Map<string, PendingAction>();
-  readonly #sessions = new Map<string, Promise<void>>();
   #nextActionId = 1;
   #server: Server | null = null;
 
@@ -89,7 +88,6 @@ export class BrowserUseBackendServer {
       pending.reject(new Error("Waterfox browser backend stopped."));
     }
     this.#pending.clear();
-    this.#sessions.clear();
     if (server) {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
@@ -163,17 +161,11 @@ export class BrowserUseBackendServer {
     if (typeof sessionId !== "string" || !sessionId) {
       throw new Error("Missing required browser session_id");
     }
-    let started = this.#sessions.get(sessionId);
-    if (!started) {
-      started = this.#requestAction("startSession", {
-        command: "startSession",
-        sessionId,
-        turnId: typeof params.turn_id === "string" ? params.turn_id : undefined,
-      }).then(() => undefined);
-      this.#sessions.set(sessionId, started);
-      started.catch(() => this.#sessions.delete(sessionId));
-    }
-    await started;
+    await this.#requestAction("startSession", {
+      command: "startSession",
+      sessionId,
+      turnId: typeof params.turn_id === "string" ? params.turn_id : undefined,
+    });
   }
 
   #requestAction(method: string, command: Record<string, unknown>): Promise<unknown> {
