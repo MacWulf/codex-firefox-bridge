@@ -22,9 +22,15 @@ type PendingAction = {
   timeout: ReturnType<typeof setTimeout>;
 };
 
+type SessionLease = {
+  heartbeatInFlight: boolean;
+  timer: ReturnType<typeof setInterval>;
+};
+
 export type BrowserUseBackendServerOptions = {
   emit: (event: NativeBridgeEvent) => void;
   pipeDir?: string;
+  heartbeatIntervalMs?: number;
   requestTimeoutMs?: number;
   socketName?: string;
 };
@@ -32,16 +38,19 @@ export type BrowserUseBackendServerOptions = {
 export class BrowserUseBackendServer {
   readonly #emit: (event: NativeBridgeEvent) => void;
   readonly #pipeDir: string;
+  readonly #heartbeatIntervalMs: number;
   readonly #requestTimeoutMs: number;
   readonly #socketName: string;
   readonly #clients = new Set<Socket>();
   readonly #pending = new Map<string, PendingAction>();
+  readonly #sessionLeases = new Map<string, SessionLease>();
   #nextActionId = 1;
   #server: Server | null = null;
 
   constructor(options: BrowserUseBackendServerOptions) {
     this.#emit = options.emit;
     this.#pipeDir = resolve(options.pipeDir ?? DEFAULT_PIPE_DIR);
+    this.#heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
     this.#requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.#socketName = options.socketName ?? `waterfox-${process.pid}.sock`;
   }
@@ -88,6 +97,10 @@ export class BrowserUseBackendServer {
       pending.reject(new Error("Waterfox browser backend stopped."));
     }
     this.#pending.clear();
+    for (const lease of this.#sessionLeases.values()) {
+      clearInterval(lease.timer);
+    }
+    this.#sessionLeases.clear();
     if (server) {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
@@ -141,6 +154,7 @@ export class BrowserUseBackendServer {
     try {
       request = parseBrowserUseRequest(input);
       if (request.method === "turnEnded") {
+        await this.#finishSession(request.params);
         this.#write(socket, { jsonrpc: "2.0", id: request.id, result: {} });
         return;
       }
@@ -166,6 +180,47 @@ export class BrowserUseBackendServer {
       sessionId,
       turnId: typeof params.turn_id === "string" ? params.turn_id : undefined,
     });
+    this.#keepSessionAlive(sessionId);
+  }
+
+  async #finishSession(params: Record<string, unknown>): Promise<void> {
+    const sessionId = params.session_id;
+    if (typeof sessionId !== "string" || !sessionId) {
+      return;
+    }
+    const lease = this.#sessionLeases.get(sessionId);
+    if (lease) {
+      clearInterval(lease.timer);
+      this.#sessionLeases.delete(sessionId);
+    }
+    await this.#requestAction("finishSession", { command: "finishSession", sessionId }).catch(() => undefined);
+  }
+
+  #keepSessionAlive(sessionId: string): void {
+    if (this.#sessionLeases.has(sessionId)) {
+      return;
+    }
+    const lease: SessionLease = {
+      heartbeatInFlight: false,
+      timer: setInterval(() => this.#sendHeartbeat(sessionId, lease), this.#heartbeatIntervalMs),
+    };
+    lease.timer.unref?.();
+    this.#sessionLeases.set(sessionId, lease);
+  }
+
+  #sendHeartbeat(sessionId: string, lease: SessionLease): void {
+    if (lease.heartbeatInFlight || this.#sessionLeases.get(sessionId) !== lease) {
+      return;
+    }
+    lease.heartbeatInFlight = true;
+    void this.#requestAction("heartbeat", { command: "heartbeat", sessionId })
+      .catch(() => {
+        clearInterval(lease.timer);
+        this.#sessionLeases.delete(sessionId);
+      })
+      .finally(() => {
+        lease.heartbeatInFlight = false;
+      });
   }
 
   #requestAction(method: string, command: Record<string, unknown>): Promise<unknown> {

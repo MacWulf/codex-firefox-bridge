@@ -12,13 +12,21 @@ import { BrowserUseBackendServer } from "./browser-use-backend-server.js";
 test("serves Waterfox to the current browser runtime over a private socket", async () => {
   const pipeDir = await mkdtemp(join(tmpdir(), "waterfox-backend-"));
   const emittedCommands: Record<string, unknown>[] = [];
+  let observeHeartbeat!: () => void;
+  const heartbeatObserved = new Promise<void>((resolveHeartbeat) => {
+    observeHeartbeat = resolveHeartbeat;
+  });
   let backend: BrowserUseBackendServer;
   backend = new BrowserUseBackendServer({
+    heartbeatIntervalMs: 20,
     pipeDir,
     socketName: "waterfox-test.sock",
     emit(event) {
       const { id, command } = readCommand(event);
       emittedCommands.push(command);
+      if (command.command === "heartbeat") {
+        observeHeartbeat();
+      }
       queueMicrotask(() => backend.handleExtensionMessage({
         type: "BROWSER_ACTION_COMMAND",
         id,
@@ -53,6 +61,17 @@ test("serves Waterfox to the current browser runtime over a private socket", asy
       params: { session_id: "session-1", turn_id: "turn-1" },
     });
     assert.deepEqual(emittedCommands.map((command) => command.command), ["startSession", "getTabs"]);
+
+    await heartbeatObserved;
+    assert.equal(emittedCommands.some((command) => command.command === "heartbeat"), true);
+    const turnEnded = await request(socket, {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "turnEnded",
+      params: { session_id: "session-1", turn_id: "turn-2" },
+    });
+    assert.deepEqual(turnEnded, { jsonrpc: "2.0", id: 5, result: {} });
+    assert.equal(emittedCommands.some((command) => command.command === "finishSession"), true);
     assert.deepEqual(tabs, {
       jsonrpc: "2.0",
       id: 2,
